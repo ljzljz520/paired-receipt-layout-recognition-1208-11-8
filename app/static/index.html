@@ -138,6 +138,39 @@
       <div class="meta">四核 · 每个票区 = 一张窄条小票 · 目标 ≥ 80 区/秒</div>
       <div class="row" id="benchStats"></div>
     </div>
+
+    <h2>裁切验收 · 按原件交付</h2>
+    <div class="toolbar" style="margin-bottom:10px">
+      <select id="cropKind" title="页面形态">
+        <option value="double">双票拼版</option>
+        <option value="double-swapped">双票对调</option>
+        <option value="single-left">单票单页(左)</option>
+        <option value="single-right">单票单页(右)</option>
+      </select>
+      <button id="cropLocateBtn">定位四边</button>
+      <button id="cropDeliverBtn" class="primary">切票并签收</button>
+    </div>
+    <div class="card" id="cropLocateCard">
+      <h3>票面定位 <span class="badge wait" id="cropLocateBadge">未定位</span></h3>
+      <div class="meta">纯投影模型 · 单页独跑与混批推理坐标逐像素相同</div>
+      <div id="cropBoxes" class="rounds"></div>
+    </div>
+    <div class="toolbar" style="margin:10px 0">
+      <button id="cropGuideBtn">50 页标线验收(2px)</button>
+      <button id="cropMixedBtn">混批精度(0.5px)</button>
+    </div>
+    <div class="card" id="cropAcceptCard">
+      <h3>验收口径 <span class="badge wait" id="cropAcceptBadge">未验收</span></h3>
+      <div class="row" id="cropAcceptStats"></div>
+    </div>
+    <div class="toolbar" style="margin:10px 0">
+      <button id="cropReissueBtn">模拟退件纠歪补票</button>
+      <button id="cropClaimBtn">双核领取基准</button>
+    </div>
+    <div class="card" id="cropReissueCard">
+      <h3>退件纠歪 / 领取性能 <span class="badge wait" id="cropReissueBadge">未运行</span></h3>
+      <div id="cropReissueBody" class="rounds"></div>
+    </div>
   </section>
 </main>
 
@@ -353,6 +386,102 @@ $("centralBtn").onclick = (e) => runTrain("central", e.target);
 $("parallelBtn").onclick = (e) => runTrain("parallel", e.target);
 $("validateBtn").onclick = (e) => doValidate(e.target);
 $("benchBtn").onclick = (e) => doBench(e.target);
+
+// ---- 裁切验收 ----------------------------------------------------------------
+function badge(el, ok, okText, badText) {
+  el.textContent = ok ? okText : badText;
+  el.className = "badge " + (ok ? "ok" : "bad");
+}
+
+async function cropLocate() {
+  const pair_id = currentPair;
+  const kind = $("cropKind").value;
+  const data = await post("/api/crop/locate", {pair_id, kind});
+  $("cropBoxes").innerHTML = data.boxes.map((b, i) => {
+    const t = data.truth[i];
+    const err = Math.max(...["x0","y0","x1","y1"].map(k => Math.abs(b[k] - t.box[k])));
+    return `<div class="r"><span>框 ${i+1} · NO.${t.ticket_no} → ${t.applicant}</span>
+      <span>(${b.x0},${b.y0})-(${b.x1},${b.y1}) · ${b.width}×${b.height}</span>
+      <span style="color:${err<=2?'var(--ok)':'var(--bad)'}">标线差 ${err}px</span></div>`;
+  }).join("");
+  badge($("cropLocateBadge"), true, "已定位", "失败");
+  return data;
+}
+
+async function cropDeliver() {
+  const pair_id = currentPair;
+  const kind = $("cropKind").value;
+  const data = await post("/api/crop/deliver", {pair_id, kind});
+  $("cropBoxes").innerHTML = data.records.map(r =>
+    `<div class="r"><span>${r.token}</span>
+      <span>NO.${r.ticket_no} → ${r.applicant}</span>
+      <span style="color:${r.pixel_exact&&r.foreign_ink_pixels===0?'var(--ok)':'var(--bad)'}">
+        像素${r.pixel_exact?'严合':'不符'} · 邻票墨迹 ${r.foreign_ink_pixels}</span></div>`
+  ).join("");
+  badge($("cropLocateBadge"), true, "已签收", "失败");
+}
+
+async function cropGuides() {
+  const d = await post("/api/crop/guides", {});
+  $("cropAcceptStats").innerHTML = `
+    <div class="stat"><div class="k">标线最大误差</div>
+      <div class="v ${d.passed?'ok':'bad'}">${d.max_error}<span style="font-size:12px;color:var(--muted)"> px</span></div></div>
+    <div class="stat"><div class="k">容差 / 票数</div>
+      <div class="v">${d.tolerance}px / ${d.tickets}</div></div>
+    <div class="stat"><div class="k">验收页</div>
+      <div class="v">${d.pages}</div></div>`;
+  badge($("cropAcceptBadge"), d.passed, "标线通过", "未通过");
+}
+
+async function cropMixed() {
+  const d = await post("/api/crop/mixed", {});
+  const existing = $("cropAcceptStats").innerHTML;
+  $("cropAcceptStats").innerHTML = existing + `
+    <div class="stat"><div class="k">混批坐标差</div>
+      <div class="v ${d.passed?'ok':'bad'}">${d.max_delta}<span style="font-size:12px;color:var(--muted)"> px</span></div></div>`;
+  badge($("cropAcceptBadge"), d.passed, "混批通过", "未通过");
+}
+
+async function cropReissue() {
+  const d = await post("/api/crop/reissue", {pair_id: currentPair});
+  const r = d.records[0], rv = d.review, l = d.pixel_ledger;
+  $("cropReissueBody").innerHTML = `
+    <div class="r"><span>补票凭证</span><span>${r.token}</span>
+      <span style="color:var(--warn)">${r.status}</span></div>
+    <div class="r"><span>待复核交叠区</span><span>${rv.width}×${rv.height}px</span>
+      <span style="color:var(--muted)">引用 ${rv.reference_token}</span></div>
+    <div class="r"><span>像素账</span>
+      <span>可交付 ${l.delivered} · 复核 ${l.review} · 原件补齐 ${l.filled_from_original}</span></div>
+    <div class="r"><span>平均裁分</span>
+      <span style="color:${l.used_average_split?'var(--bad)':'var(--ok)'}">
+        ${l.used_average_split?'使用(违规)':'未使用'}</span></div>`;
+  const ok = r.status === "delivered_with_review" && r.pixel_exact && !l.used_average_split;
+  badge($("cropReissueBadge"), ok, "复核通过", "未通过");
+}
+
+async function cropClaim() {
+  const d = await post("/api/crop/benchmark", {});
+  const existing = $("cropReissueBody").innerHTML;
+  $("cropReissueBody").innerHTML = existing + `
+    <div class="r"><span>双核领取</span>
+      <span>${d.claimed} 张 / ${d.pages_scanned} 页 · ${d.cores} 核</span>
+      <span style="color:${d.passed?'var(--ok)':'var(--bad)'}">${d.seconds}s / 限 ${d.limit_seconds}s</span></div>`;
+  badge($("cropReissueBadge"), d.passed, "性能达标", "未达标");
+}
+
+$("cropLocateBtn").onclick = () => cropLocate().catch(e =>
+  $("cropBoxes").innerHTML = `<div class="err">定位失败：${e.message}</div>`);
+$("cropDeliverBtn").onclick = () => cropDeliver().catch(e =>
+  $("cropBoxes").innerHTML = `<div class="err">签收被拒：${e.message}</div>`);
+$("cropGuideBtn").onclick = (e) => { e.target.disabled = true;
+  cropGuides().finally(() => e.target.disabled = false); };
+$("cropMixedBtn").onclick = (e) => { e.target.disabled = true;
+  cropMixed().finally(() => e.target.disabled = false); };
+$("cropReissueBtn").onclick = (e) => { e.target.disabled = true;
+  cropReissue().catch(e => $("cropReissueBody").innerHTML =
+    `<div class="err">纠歪失败：${e.message}</div>`).finally(() => e.target.disabled = false); };
+$("cropClaimBtn").onclick = (e) => { e.target.disabled = true;
+  cropClaim().finally(() => e.target.disabled = false); };
 window.addEventListener("resize", () => { if (state) drawScan(); });
 
 loadState().catch(e => { $("ctx").textContent = "加载失败：" + e.message; });
