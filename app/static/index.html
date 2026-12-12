@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>拼版小票 · 训练与识读工作台</title>
+<style>
+  :root{
+    --bg:#12151a; --panel:#1a1f27; --panel2:#212833; --line:#2d3745;
+    --txt:#e6e9ee; --muted:#8b95a5; --accent:#4ea1ff; --ok:#3ecf8e;
+    --warn:#f2b94b; --bad:#f2686b; --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:14px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+  header{padding:16px 22px;border-bottom:1px solid var(--line);
+         display:flex;align-items:baseline;gap:18px;flex-wrap:wrap}
+  header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.02em}
+  header .sub{color:var(--muted);font-size:12.5px}
+  main{display:grid;grid-template-columns:minmax(560px,1fr) 400px;gap:0;
+       height:calc(100vh - 62px)}
+  .left{padding:18px 22px;overflow:auto;border-right:1px solid var(--line)}
+  .right{padding:18px 20px;overflow:auto;background:#161b22}
+  h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);
+     margin:0 0 10px;font-weight:600}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+         border-radius:7px;padding:7px 13px;font-size:13px;cursor:pointer;
+         transition:background .12s,border-color .12s}
+  button:hover:not(:disabled){background:#2a3341;border-color:#3b4859}
+  button.primary{background:#1f4f86;border-color:#2f6aa8}
+  button.primary:hover:not(:disabled){background:#255d9c}
+  button:disabled{opacity:.45;cursor:default}
+  select,input{background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+               border-radius:7px;padding:6px 9px;font-size:13px}
+  .scanwrap{position:relative;display:inline-block;border-radius:10px;overflow:hidden;
+            border:1px solid var(--line);background:#0b0d10;line-height:0}
+  .scanwrap canvas{display:block;cursor:pointer;width:100%;height:auto}
+  .hit{position:absolute;top:0;bottom:0;width:50%;cursor:pointer;
+       transition:background .12s}
+  .hit:hover{background:rgba(78,161,255,.10)}
+  .hit.sel{background:rgba(78,161,255,.16);
+           box-shadow:inset 0 0 0 2px var(--accent)}
+  .hit .tag{position:absolute;top:8px;left:8px;font:600 11px var(--mono);
+            background:rgba(10,12,15,.72);padding:3px 7px;border-radius:5px;
+            color:var(--muted);pointer-events:none}
+  .hit.sel .tag{color:var(--accent)}
+  .hint{color:var(--muted);font-size:12.5px;margin-top:10px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;
+        padding:14px 15px;margin-bottom:14px}
+  .card h3{margin:0 0 4px;font-size:14px;font-weight:600}
+  .card .meta{color:var(--muted);font-size:12px;margin-bottom:10px}
+  table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12.5px}
+  td,th{padding:4px 2px;text-align:right;border-bottom:1px solid #232b36}
+  th:first-child,td:first-child{text-align:left;color:var(--muted)}
+  tr.total td{border-top:1px solid #3a4553;border-bottom:none;
+              font-weight:700;color:var(--ok);padding-top:8px}
+  .badge{display:inline-block;font:600 11px var(--mono);padding:2px 7px;
+         border-radius:5px;margin-left:6px}
+  .badge.ok{background:rgba(62,207,142,.15);color:var(--ok)}
+  .badge.bad{background:rgba(242,104,107,.15);color:var(--bad)}
+  .badge.wait{background:rgba(139,149,165,.15);color:var(--muted)}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .stat{flex:1;min-width:100px;background:var(--panel2);border:1px solid var(--line);
+        border-radius:8px;padding:9px 11px}
+  .stat .k{color:var(--muted);font-size:11px;text-transform:uppercase;
+           letter-spacing:.06em}
+  .stat .v{font:600 19px var(--mono);margin-top:3px}
+  .stat .v.ok{color:var(--ok)} .stat .v.bad{color:var(--bad)}
+  .rounds{font-family:var(--mono);font-size:12px}
+  .rounds .r{display:flex;justify-content:space-between;padding:3px 0;
+             border-bottom:1px solid #222a35}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--muted);
+        border-top-color:transparent;border-radius:50%;
+        animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .err{color:var(--bad);font-size:12.5px;margin-top:8px}
+  code{background:#0e1217;padding:1px 5px;border-radius:4px;font-family:var(--mono);
+       font-size:12px;color:#b9c6d8}
+  .empty{color:var(--muted);font-size:13px;padding:20px 0;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>拼版小票 · 训练与识读工作台</h1>
+  <span class="sub" id="ctx">同日同店成对样本 · 初始权重固定种子 · 3 轮更新 · 左右对调校验</span>
+</header>
+<main>
+  <section class="left">
+    <div class="toolbar">
+      <select id="pairSel" title="票对"></select>
+      <button id="swapBtn" title="把左右两张票对调后再拼版">⇄ 左右对调</button>
+      <button id="readBtn" class="primary">识读这张拼图</button>
+      <span class="hint" style="margin:0">识读后点左半边或右半边，展开该票明细。</span>
+    </div>
+    <div class="scanwrap" id="scanwrap">
+      <canvas id="canvas"></canvas>
+      <div class="hit" data-side="0" id="hitL"><span class="tag">左半</span></div>
+      <div class="hit" data-side="1" id="hitR"><span class="tag">右半</span></div>
+    </div>
+    <div class="hint" id="scanHint">两张窄条小票并排拼在同一张大图里（中间灰色为拼接缝）。</div>
+    <div id="readErr" class="err"></div>
+
+    <h2 style="margin:22px 0 10px">明细</h2>
+    <div id="detail"><div class="empty">尚未识读。点上方「识读这张拼图」，然后点左/右半边。</div></div>
+  </section>
+
+  <section class="right">
+    <h2>训练</h2>
+    <div class="toolbar" style="margin-bottom:10px">
+      <button id="centralBtn">单进程集中训练</button>
+      <button id="parallelBtn">两席并行训练</button>
+    </div>
+    <div id="trainStatus" class="hint" style="margin-bottom:12px">从固定初始权重起步，各更新 3 轮。</div>
+    <div class="card" id="roundsCard" style="display:none">
+      <h3>轮次指标</h3>
+      <div class="meta" id="roundsMeta"></div>
+      <div class="rounds" id="roundsBody"></div>
+    </div>
+
+    <h2>校验</h2>
+    <div class="toolbar" style="margin-bottom:10px">
+      <button id="validateBtn" class="primary">跑 36 组左右对调校验</button>
+    </div>
+    <div class="card" id="swapCard">
+      <h3>票面得分一致性 <span class="badge wait" id="swapBadge">未校验</span></h3>
+      <div class="meta">两席模型 vs 集中参照 · 每张票在左右两种摆放下各算一次</div>
+      <div class="row" id="swapStats"></div>
+      <div id="swapWorst" style="margin-top:10px"></div>
+    </div>
+
+    <h2>吞吐</h2>
+    <div class="toolbar" style="margin-bottom:10px">
+      <button id="benchBtn">跑四核吞吐基准</button>
+    </div>
+    <div class="card" id="benchCard">
+      <h3>识读吞吐 <span class="badge wait" id="benchBadge">未测试</span></h3>
+      <div class="meta">四核 · 每个票区 = 一张窄条小票 · 目标 ≥ 80 区/秒</div>
+      <div class="row" id="benchStats"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = null;
+let currentPair = 1;
+let layout = "original";
+let selectedSide = null;
+let canvasScale = 1;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function post(path, body) {
+  return api(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                    body: JSON.stringify(body || {})});
+}
+const fmt = (v, n=4) => (typeof v === "number" ? v.toFixed(n) : v);
+
+async function loadState() {
+  $("ctx").textContent = "同步加载模型…";
+  state = await api("/api/state");
+  $("ctx").textContent =
+    `${state.store} · ${state.date} · 验证 ${state.validation_pairs} 组 / 训练 ${state.training_pairs} 组 · 容差 ${state.tolerance}`;
+  const sel = $("pairSel");
+  sel.innerHTML = "";
+  for (const p of state.pairs) {
+    const o = document.createElement("option");
+    o.value = p.pair_id;
+    o.textContent = `票对 ${String(p.pair_id).padStart(2,"0")} · ${p.left.split("NO.")[1]} / ${p.right.split("NO.")[1]}`;
+    sel.appendChild(o);
+  }
+  sel.value = String(currentPair);
+  renderRun("central", state.runs.central);
+  renderRun("parallel", state.runs.parallel);
+  if (state.swap && state.swap.ready) renderSwap(state.swap);
+  if (state.throughput) renderBench(state.throughput);
+  await drawScan();
+}
+
+async function drawScan() {
+  const img = new Image();
+  const url = `/img/pair/${currentPair}.png?layout=${layout}`;
+  img.onload = () => {
+    const cv = $("canvas");
+    cv.width = img.naturalWidth;
+    cv.height = img.naturalHeight;
+    const maxW = $("scanwrap").clientWidth || 520;
+    canvasScale = maxW / img.naturalWidth;
+    cv.style.width = maxW + "px";
+    cv.getContext("2d").drawImage(img, 0, 0);
+    $("hitL").style.left = "0"; $("hitR").style.right = "0";
+  };
+  img.src = url;
+  clearRead();
+}
+
+function clearRead() {
+  selectedSide = null;
+  $("hitL").classList.remove("sel");
+  $("hitR").classList.remove("sel");
+  $("detail").innerHTML =
+    '<div class="empty">尚未识读。点上方「识读这张拼图」，然后点左/右半边。</div>';
+  $("readErr").textContent = "";
+}
+
+async function doRead() {
+  $("readBtn").disabled = true;
+  $("readErr").textContent = "";
+  try {
+    const data = await post("/api/read", {pair_id: currentPair, layout});
+    window.__read = data;
+    $("scanHint").textContent =
+      `拼图 ${data.width}×${data.height}px · 每张窄条 ${data.strip_width}px · 拼缝 ${data.gutter}px`;
+    $("detail").innerHTML = '<div class="empty">识读完成，点左半边或右半边查看该票。</div>';
+  } catch (e) {
+    $("readErr").textContent = "识读失败：" + e.message;
+  } finally {
+    $("readBtn").disabled = false;
+  }
+}
+
+function pickSide(side) {
+  if (!window.__read) { $("readErr").textContent = "请先识读这张拼图。"; return; }
+  selectedSide = side;
+  $("hitL").classList.toggle("sel", side === 0);
+  $("hitR").classList.toggle("sel", side === 1);
+  renderDetail(window.__read.halves[side]);
+  $("detail").scrollIntoView({behavior:"smooth", block:"nearest"});
+}
+
+function renderDetail(h) {
+  const rows = h.digits, conf = h.confidences;
+  let body = "";
+  for (let i = 0; i < rows.length - 1; i++) {
+    body += `<tr><td>商品 ${i+1}</td><td>${rows[i]}</td>
+      <td style="color:var(--muted)">${fmt(conf[i],2)}</td></tr>`;
+  }
+  const sub = rows[rows.length-1];
+  const subOk = Number(sub) === h.expected_subtotal;
+  body += `<tr class="total"><td>小计</td><td>${sub}</td>
+    <td>${fmt(conf[conf.length-1],2)}</td></tr>`;
+  const ok = h.correct;
+  $("detail").innerHTML = `
+    <div class="card">
+      <h3>${h.label} · NO.${h.ticket_no}
+        <span class="badge ${ok?'ok':'bad'}">${ok?'识读一致':'有偏差'}</span>
+        <span class="badge ${subOk?'ok':'bad'}">小计${subOk?'正确':'不符'}</span>
+      </h3>
+      <div class="meta">整票置信度 ${fmt(h.total_confidence*100,1)}% ·
+        印刷小计 ${h.expected_subtotal}</div>
+      <table><thead><tr><th>项目</th><th>识读金额</th><th>置信</th></tr></thead>
+      <tbody>${body}</tbody></table>
+    </div>`;
+}
+
+function renderRun(plan, run) {
+  if (!run) return;
+  const card = $("roundsCard");
+  card.style.display = "";
+  $("roundsMeta").textContent =
+    `${plan === "central" ? "单进程集中" : "两席并行"} · 用时 ${fmt(run.elapsed,2)}s`;
+  $("roundsBody").innerHTML = run.rounds.map(r =>
+    `<div class="r"><span>第 ${r.round} 轮</span>
+      <span>loss ${fmt(r.loss,3)} · acc ${(r.accuracy*100).toFixed(1)}%</span>
+      <span>${fmt(r.seconds,2)}s</span></div>`).join("");
+}
+
+async function runTrain(plan, btn) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 训练中…';
+  $("trainStatus").textContent = `${plan === "central" ? "单进程" : "两席并行"}更新 3 轮…`;
+  try {
+    const run = await post("/api/train", {plan});
+    state.runs[plan] = run;
+    renderRun(plan, run);
+    $("trainStatus").textContent =
+      `完成：第 3 轮 acc ${(run.rounds.at(-1).accuracy*100).toFixed(1)}% · 用时 ${fmt(run.elapsed,2)}s`;
+  } catch (e) {
+    $("trainStatus").textContent = "训练失败：" + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+
+function renderSwap(s) {
+  const badge = $("swapBadge");
+  badge.textContent = s.passed ? "通过" : "未通过";
+  badge.className = "badge " + (s.passed ? "ok" : "bad");
+  $("swapStats").innerHTML = `
+    <div class="stat"><div class="k">最大偏差</div>
+      <div class="v ${s.passed?'ok':'bad'}">${s.max_delta.toExponential(2)}</div></div>
+    <div class="stat"><div class="k">容差</div>
+      <div class="v">${s.tolerance}</div></div>
+    <div class="stat"><div class="k">票区数</div>
+      <div class="v">${s.regions}</div></div>`;
+  $("swapWorst").innerHTML = `<div class="meta" style="margin:0 0 4px">偏差最大的票</div>
+    <table><thead><tr><th>票对 / 半边</th><th>摆放</th><th>两席</th><th>集中</th><th>Δ</th></tr></thead>
+    <tbody>${s.worst.map(w => `<tr>
+      <td>${String(w.pair_id).padStart(2,"0")} · ${w.side}</td>
+      <td style="color:var(--muted)">${w.layout==="original"?"原序":"对调"}</td>
+      <td>${fmt(w.parallel)}</td><td>${fmt(w.central)}</td>
+      <td style="color:${w.delta<=s.tolerance?'var(--ok)':'var(--bad)'}">${w.delta.toExponential(2)}</td>
+    </tr>`).join("")}</tbody></table>`;
+}
+
+async function doValidate(btn) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 校验中…';
+  try {
+    const s = await post("/api/validate");
+    renderSwap(s);
+  } catch (e) {
+    $("swapBadge").textContent = "失败"; $("swapBadge").className = "badge bad";
+    $("swapStats").innerHTML = `<div class="err">${e.message}</div>`;
+  } finally { btn.disabled = false; btn.textContent = label; }
+}
+
+function renderBench(b) {
+  const badge = $("benchBadge");
+  badge.textContent = b.passed ? "达标" : "未达标";
+  badge.className = "badge " + (b.passed ? "ok" : "bad");
+  $("benchStats").innerHTML = `
+    <div class="stat"><div class="k">吞吐</div>
+      <div class="v ${b.passed?'ok':'bad'}">${b.regions_per_second.toFixed(0)}<span style="font-size:12px;color:var(--muted)"> 区/s</span></div></div>
+    <div class="stat"><div class="k">目标</div>
+      <div class="v">${b.minimum}</div></div>
+    <div class="stat"><div class="k">核心数</div>
+      <div class="v">${b.cores}</div></div>`;
+}
+
+async function doBench(btn) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 测试中…';
+  try { renderBench(await post("/api/benchmark", {seconds:2})); }
+  catch (e) { $("benchBadge").textContent = "失败"; $("benchBadge").className = "badge bad"; }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+$("pairSel").onchange = (e) => { currentPair = +e.target.value; clearRead(); drawScan(); };
+$("swapBtn").onclick = () => { layout = layout === "original" ? "swapped" : "original";
+  clearRead(); drawScan();
+  $("scanHint").textContent = layout === "swapped"
+    ? "已对调：右票在左、左票在右。识读后再点半边。" : "两张窄条小票并排拼在同一张大图里。"; };
+$("readBtn").onclick = doRead;
+$("hitL").onclick = () => pickSide(0);
+$("hitR").onclick = () => pickSide(1);
+$("centralBtn").onclick = (e) => runTrain("central", e.target);
+$("parallelBtn").onclick = (e) => runTrain("parallel", e.target);
+$("validateBtn").onclick = (e) => doValidate(e.target);
+$("benchBtn").onclick = (e) => doBench(e.target);
+window.addEventListener("resize", () => { if (state) drawScan(); });
+
+loadState().catch(e => { $("ctx").textContent = "加载失败：" + e.message; });
+</script>
+</body>
+</html>
